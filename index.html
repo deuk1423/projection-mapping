@@ -147,6 +147,11 @@
   #layerList .ib { width: 44px; padding: 0; font-size: 13px; flex: none; }
   #layerList .vis { width: 52px; }
   #layerList li.hidden-layer .lname span { opacity: 0.5; text-decoration: line-through; }
+  #sceneList { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  #sceneList li { display: flex; gap: 4px; }
+  #sceneList .sname { flex: 1 1 0; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sceneList .sname .num { color: var(--muted); font-weight: 400; margin-right: 6px; }
+  #sceneList .ib { flex: none; padding: 0 10px; font-size: 13px; }
 
   .seg { display: flex; background: #0d0f12; border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
   .seg input { position: absolute; opacity: 0; pointer-events: none; }
@@ -255,6 +260,7 @@
     <button data-ptab="layer" aria-pressed="true">레이어</button>
     <button data-ptab="calib" aria-pressed="false">보정</button>
     <button data-ptab="fx" aria-pressed="false">효과</button>
+    <button data-ptab="scene" aria-pressed="false">장면</button>
     <button data-ptab="more" aria-pressed="false">더보기</button>
   </div>
 
@@ -440,6 +446,42 @@
       </section>
     </div>
 
+    <!-- ================= 장면 ================= -->
+    <div data-pane="scene" hidden>
+      <section aria-label="장면 저장">
+        <h2>장면</h2>
+        <div class="row">
+          <label class="sr" for="sceneName">새 장면 이름</label>
+          <input type="text" id="sceneName" class="grow" maxlength="30" autocomplete="off" spellcheck="false" placeholder="장면 이름 (예: 1막 불꽃)…">
+          <button class="b primary" id="sceneSave">지금 구성 저장</button>
+        </div>
+        <p class="hint">지금 레이어 구성(꼭짓점·영상·효과·소리·투명도)을 장면 하나로 저장해요. 장면 이름을 누르면 서서히 그 장면으로 바뀌어요.</p>
+        <ul id="sceneList"></ul>
+        <p class="hint" id="sceneEmpty">아직 저장한 장면이 없어요. 레이어를 꾸민 뒤 이름을 쓰고 "지금 구성 저장"을 누르세요.</p>
+      </section>
+      <section aria-label="장면 전환 설정">
+        <label class="lbl" for="sceneFadeSel" style="margin-top:0">장면이 바뀌는 시간</label>
+        <select id="sceneFadeSel">
+          <option value="0">바로 바꾸기</option>
+          <option value="0.5">0.5초</option>
+          <option value="1">1초</option>
+          <option value="2">2초</option>
+          <option value="3">3초</option>
+        </select>
+        <label class="lbl" for="autoSel">공연 중 자동으로 다음 장면</label>
+        <select id="autoSel">
+          <option value="0">끄기 (직접 넘기기)</option>
+          <option value="10">10초마다</option>
+          <option value="30">30초마다</option>
+          <option value="60">1분마다</option>
+          <option value="180">3분마다</option>
+          <option value="300">5분마다</option>
+        </select>
+        <p class="hint">공연 중 넘기기: 아이패드·폰은 화면을 두 손가락으로 탭하면 다음 장면이에요. 키보드는 → 또는 Page Down(발표용 리모컨)으로 다음, ←로 이전, 숫자 1~9로 바로 가기예요.</p>
+        <p class="hint">같은 레이어를 쓰는 장면끼리는 영상이 끊기지 않고 이어져요. 영상 파일은 한 번 골라 두면 모든 장면에서 쓰여요(다시 열면 한 번 더 골라야 해요).</p>
+      </section>
+    </div>
+
     <!-- ================= 더보기 ================= -->
     <div data-pane="more" hidden>
       <section aria-label="설정 파일">
@@ -484,6 +526,8 @@
             <li>화살표 1px, <kbd>Shift</kbd>+화살표 10px, <kbd>Esc</kbd> 선택 해제</li>
             <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> 방금 움직임 되돌리기, <kbd>L</kbd> 보정 잠금</li>
             <li>공연 중 <kbd>B</kbd> 암전 / 다시 밝게</li>
+            <li>공연 중 <kbd>→</kbd>·<kbd>Page Down</kbd> 다음 장면, <kbd>←</kbd> 이전 장면, <kbd>1</kbd>~<kbd>9</kbd> 장면 바로 가기</li>
+            <li>터치: 두 손가락 탭 다음 장면, 세 손가락 탭 메뉴로 돌아가기</li>
           </ul>
         </details>
         <details>
@@ -521,7 +565,8 @@
   const isStandalone = () => navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
   const fsSupported = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 
-  let state = { layers: [], sel: 0, grid: true, maxLayers: 4, locked: false, fadeSec: 2.5 };
+  let state = { layers: [], sel: 0, grid: true, maxLayers: 4, locked: false, fadeSec: 2.5, scenes: [], curScene: null, sceneFade: 1, autoSec: 0 };
+  const fileCache = new Map();     // 이번에 고른 영상 파일 (장면끼리 같이 씀)
   let active = null;               // 0~3 꼭짓점, 'm' 전체 이동, null
   let show = false;
   let storageOK = true;
@@ -631,6 +676,8 @@
     return {
       app: 'projection-mapper', version: 2, savedAt: new Date().toISOString(),
       sel: state.sel, grid: state.grid, maxLayers: state.maxLayers, locked: state.locked, fadeSec: state.fadeSec,
+      curScene: state.curScene, sceneFade: state.sceneFade, autoSec: state.autoSec,
+      scenes: (state.scenes || []).map((sc) => ({ id: sc.id, name: sc.name, layers: withImages ? sc.layers : sc.layers.map((x) => (x.src && x.src.type === 'image' ? { ...x, src: { type: 'image', fileName: x.src.fileName } } : x)) })),
       layers: state.layers.map((l) => {
         const src = { ...l.src };
         delete src.missing;
@@ -664,6 +711,7 @@
     const prev = state; state = tmp;
     list.slice(0, 12).forEach((s, i) => {
       const l = newLayer(i);
+      if (s && typeof s.id === 'string' && /^[\w-]{1,40}$/.test(s.id) && !tmp.layers.some((x) => x.id === s.id)) l.id = s.id;
       if (s && Array.isArray(s.corners) && s.corners.length === 4 && s.corners.every(okPt)) l.corners = s.corners.map((p) => [p[0], p[1]]);
       if (s && typeof s.name === 'string' && s.name.trim()) l.name = s.name.trim().slice(0, 30);
       if (s && s.src && typeof s.src === 'object') {
@@ -687,7 +735,11 @@
     });
     state = prev;
     const layers = tmp.layers;
-    return { layers, sel: Math.min(Math.max(0, data.sel | 0), layers.length - 1), grid: data.grid !== false, maxLayers: layers.filter((x) => x.src.type !== 'color').length > 4 ? 8 : maxLayers, locked: data.locked === true, fadeSec: [0, 1, 2.5, 5].includes(data.fadeSec) ? data.fadeSec : 2.5 };
+    return { layers, sel: Math.min(Math.max(0, data.sel | 0), layers.length - 1), grid: data.grid !== false, maxLayers: layers.filter((x) => x.src.type !== 'color').length > 4 ? 8 : maxLayers, locked: data.locked === true, fadeSec: [0, 1, 2.5, 5].includes(data.fadeSec) ? data.fadeSec : 2.5,
+      scenes: Array.isArray(data.scenes) ? data.scenes.filter((sc) => sc && Array.isArray(sc.layers) && sc.layers.length).slice(0, 30).map((sc, i) => ({ id: /^[\w-]{1,40}$/.test(String(sc.id)) ? String(sc.id) : 'sc' + i + Date.now().toString(36), name: String(sc.name || `장면 ${i + 1}`).slice(0, 30), layers: sc.layers.slice(0, 12) })) : [],
+      curScene: typeof data.curScene === 'string' ? data.curScene : null,
+      sceneFade: [0, 0.5, 1, 2, 3].includes(data.sceneFade) ? data.sceneFade : 1,
+      autoSec: [0, 10, 30, 60, 180, 300].includes(data.autoSec) ? data.autoSec : 0 };
   }
 
   /* ================= 레이어 DOM ================= */
@@ -871,6 +923,7 @@
     }
 
     if (src.type === 'video') {
+      if (!file) file = fileCache.get(src.fileName);
       if (!file) {
         emptyBox(r, l, `영상 파일을 다시 골라 주세요${src.fileName ? ` (이전 파일: ${src.fileName})` : ''}`);
         setStatusFor(l, '영상 파일은 보안상 저장되지 않아요. 같은 파일을 다시 골라 주세요.', 'warn');
@@ -1334,6 +1387,7 @@
     $('maxChk').disabled = state.layers.filter((x) => x.src.type !== 'color').length > 4;
 
     renderFxPanel();
+    renderScenes();
     $('gridBtn').setAttribute('aria-pressed', state.grid ? 'true' : 'false');
     document.body.classList.toggle('grid-on', state.grid);
     $('storeWarn').hidden = storageOK;
@@ -1484,6 +1538,7 @@
     e.target.value = '';
     if (!f) return;
     const l = cur();
+    fileCache.set(f.name, f);
     l.src = { type: 'video', fileName: f.name };
     l.tab = 'video';
     renderMedia(l, f); renderPanel(); save();
@@ -1657,11 +1712,132 @@
     loupe.style.display = 'none';
     positionHandles();
     updateWake();
+    updateAuto();
   }
   $('showBtn').addEventListener('click', () => setShow(true));
+  // 공연 중 터치: 두 손가락 탭 = 다음 장면, 세 손가락 탭 = 메뉴로
+  let tg = null;
   document.addEventListener('touchstart', (e) => {
-    if (show && e.touches.length >= 3) { e.preventDefault(); setShow(false); }
+    if (!show) return;
+    if (!tg) tg = { max: 0, t: Date.now() };
+    tg.max = Math.max(tg.max, e.touches.length);
+    if (tg.max >= 2) e.preventDefault();
+    if (tg.max >= 3) { tg = null; setShow(false); }
   }, { passive: false });
+  document.addEventListener('touchend', (e) => {
+    if (!show || !tg || e.touches.length) return;
+    const g = tg; tg = null;
+    if (g.max === 2 && Date.now() - g.t < 600) nextScene(1);
+  });
+  document.addEventListener('touchcancel', () => { tg = null; });
+
+  /* ================= 장면 ================= */
+  const snapLayers = () => JSON.parse(JSON.stringify(serialize(true).layers));
+  function srcKey(l) {
+    const s = l.src;
+    return [s.type, s.ytId || '', s.start || 0, s.fileName || '', s.color || '', s.imgData ? s.imgData.length + ':' + s.imgData.slice(-40) : '', s.type === 'youtube' ? l.loop : ''].join('|');
+  }
+  function commitScene(sc) {
+    const next = sanitize({ layers: sc.layers });
+    if (!next) return;
+    const old = new Map(state.layers.map((l) => [l.id, l]));
+    const keep = new Set();
+    next.layers.forEach((l) => { const o = old.get(l.id); if (o && rt.has(l.id) && srcKey(o) === srcKey(l)) keep.add(l.id); });
+    for (const id of [...rt.keys()]) if (!keep.has(id)) destroyRuntime(id);
+    state.layers = next.layers;
+    state.layers.forEach((l) => {
+      if (keep.has(l.id)) {          // 같은 영상은 끊지 않고 모양·효과·소리만 바꿈
+        const r = rt.get(l.id);
+        if (r.video) { r.video.loop = l.loop; r.video.style.objectFit = l.fit; }
+        if (r.img) r.img.style.objectFit = l.fit;
+        updateTransform(l); applyFx(l); applyAudio(l);
+      } else buildLayer(l);
+    });
+    state.sel = Math.min(state.sel, state.layers.length - 1);
+    state.curScene = sc.id;
+    active = null;
+    applyLooks(); rebuildHandles(); renderPanel(); save();
+  }
+  let switching = false;
+  function goScene(i) {
+    const sc = state.scenes[i];
+    if (!sc || switching) return;
+    const T = state.sceneFade;
+    if (!T) { commitScene(sc); if (!show) toast(`"${sc.name}" 장면으로 바꿨어요.`); return; }
+    switching = true;
+    fade.style.setProperty('--fade', (T / 2) + 's');
+    fade.classList.remove('hold');
+    fade.classList.add('black');
+    setTimeout(() => {
+      commitScene(sc);
+      requestAnimationFrame(() => {
+        fade.classList.remove('black');
+        setTimeout(() => { switching = false; }, T * 500);
+      });
+    }, T * 500);
+  }
+  function nextScene(dir) {
+    const n = state.scenes.length;
+    if (!n) return;
+    const i = state.scenes.findIndex((s) => s.id === state.curScene);
+    goScene(i < 0 ? 0 : (i + dir + n) % n);
+  }
+  let autoTimer = 0;
+  function updateAuto() {
+    clearInterval(autoTimer); autoTimer = 0;
+    if (show && state.autoSec > 0 && state.scenes.length > 1) autoTimer = setInterval(() => nextScene(1), state.autoSec * 1000);
+  }
+  function renderScenes() {
+    const ul = $('sceneList');
+    ul.innerHTML = '';
+    state.scenes.forEach((sc, i) => {
+      const li = document.createElement('li');
+      const go = document.createElement('button');
+      go.className = 'b sname';
+      go.setAttribute('aria-pressed', sc.id === state.curScene ? 'true' : 'false');
+      const num = document.createElement('span'); num.className = 'num'; num.textContent = i + 1;
+      go.append(num, document.createTextNode(sc.name));
+      go.setAttribute('aria-label', `${i + 1}번 장면 ${sc.name}으로 바꾸기`);
+      go.addEventListener('click', () => goScene(i));
+      const ow = document.createElement('button');
+      ow.className = 'b ib'; ow.textContent = '덮어쓰기';
+      ow.setAttribute('aria-label', `${sc.name}에 지금 구성 덮어쓰기`);
+      ow.addEventListener('click', () => {
+        const before = sc.layers;
+        sc.layers = snapLayers(); state.curScene = sc.id;
+        renderScenes(); save();
+        toast(`"${sc.name}"에 지금 구성을 덮어썼어요.`, () => { sc.layers = before; renderScenes(); save(); });
+      });
+      const del = document.createElement('button');
+      del.className = 'b ib danger'; del.textContent = '삭제';
+      del.setAttribute('aria-label', `${sc.name} 장면 삭제`);
+      del.addEventListener('click', () => {
+        state.scenes.splice(i, 1);
+        if (state.curScene === sc.id) state.curScene = null;
+        renderScenes(); save(); updateAuto();
+        toast(`"${sc.name}" 장면을 삭제했어요.`, () => { state.scenes.splice(i, 0, sc); renderScenes(); save(); updateAuto(); });
+      });
+      li.append(go, ow, del);
+      ul.appendChild(li);
+    });
+    $('sceneEmpty').hidden = state.scenes.length > 0;
+    $('sceneSave').disabled = state.scenes.length >= 30;
+    $('sceneFadeSel').value = String(state.sceneFade);
+    $('autoSel').value = String(state.autoSec);
+  }
+  $('sceneSave').addEventListener('click', () => {
+    if (state.scenes.length >= 30) return;
+    const name = $('sceneName').value.trim().slice(0, 30) || `장면 ${state.scenes.length + 1}`;
+    const sc = { id: 'sc' + Date.now().toString(36) + (uid++), name, layers: snapLayers() };
+    state.scenes.push(sc);
+    state.curScene = sc.id;
+    $('sceneName').value = '';
+    renderScenes(); save(); updateAuto();
+    toast(`"${name}" 장면을 저장했어요.`);
+  });
+  $('sceneName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('sceneSave').click(); } });
+  $('sceneFadeSel').addEventListener('change', (e) => { state.sceneFade = +e.target.value; save(); });
+  $('autoSel').addEventListener('change', (e) => { state.autoSec = +e.target.value; save(); updateAuto(); });
   (() => {
     const z = $('exitZone');
     let t = 0;
@@ -1744,7 +1920,13 @@
       case 'KeyB': if (show) { e.preventDefault(); toggleBlackout(); } return;
       case 'Escape': if (show && !fsEl()) setShow(false); else if (!show) { active = null; positionHandles(); } return;
     }
-    if (show || (t && t.type === 'range')) return;
+    if (show) {
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); nextScene(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); nextScene(-1); }
+      else if (/^Digit[1-9]$/.test(e.code)) { e.preventDefault(); goScene(+e.code.slice(5) - 1); }
+      return;
+    }
+    if (t && t.type === 'range') return;
     const s = e.shiftKey ? 10 : 1;
     const map = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] };
     if (map[e.key]) { if (active !== null) { e.preventDefault(); nudge(...map[e.key]); } return; }
@@ -1769,7 +1951,7 @@
   $('fileHint').hidden = location.protocol !== 'file:';
   $('iosHint').hidden = !isIOS;
   const saved = sanitize(readStore(KEY) || readStore(OLD_KEY));
-  state = saved || { layers: [], sel: 0, grid: true, maxLayers: 4, locked: false, fadeSec: 2.5 };
+  state = saved || { layers: [], sel: 0, grid: true, maxLayers: 4, locked: false, fadeSec: 2.5, scenes: [], curScene: null, sceneFade: 1, autoSec: 0 };
   if (!state.layers.length) state.layers.push(newLayer(0));
   rebuildAll();
   saveNow();
